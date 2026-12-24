@@ -52,32 +52,46 @@ export function inPolygon(polygon, lon, lat) {
   return outer === 0 || holes.includes(0) || (outer === 1 && !holes.includes(1));
 }
 
-export function nearest(pointGroups, x, y) {
+export function nearest(pointGroups, x, y, outsideGroups = []) {
   // Stable sort mirrors Kotlin for equal distances. Dedup by street/house,
   // retaining the nearest point for that address.
   const local = [];
-  for (const points of pointGroups) for (const row of points) {
-    const squared = (row[0] - x)**2 + (row[1] - y)**2;
-    if (squared <= 150**2) local.push([squared, row]);
-  }
+  const collect = (groups, outside) => {
+    for (const points of groups) for (const row of points) {
+      const squared = (row[0] - x)**2 + (row[1] - y)**2;
+      if (squared <= 150**2) local.push([squared, row, outside]);
+    }
+  };
+  collect(pointGroups, false);
+  collect(outsideGroups, true);
   local.sort(([a], [b]) => a - b);
   if (!local.length || local[0][0] > 35**2) return null;
-  const [distance, [, , house, code, street]] = local[0];
+  const [distance, [, , house, code, street], outside] = local[0];
+  if (outside) return null;
   // StreetDirectory is also used for display. A winning row must meet the
   // additional exact CreateCase format before we return it to a Shortcut.
   if (!code || !/^[0-9]+$/.test(code) || !/^[0-9]+[\p{L}\p{N}_ /-]*$/u.test(house) || house.length > 16) return null;
-  // A second point for the same house is not an ambiguous address.
-  const other = local.find(([, [, , secondHouse, secondCode, secondStreet]]) =>
-    secondHouse !== house || (secondCode ?? secondStreet) !== code);
-  if (other && Math.sqrt(other[0]) - Math.sqrt(distance) < 8) return null;
-  // Same field types as the app's CreateCase payload. X/Y are the photo's
-  // coordinate, not the reference building's coordinate.
-  return {CaseStreetCode: code, CaseStreetName: street, CaseHouseNumber: house, CoordinateX: x, CoordinateY: y};
+  // Only distinct addresses less than 8 m farther away affect confidence.
+  // Keep the closest valid point and mark the fields affected by ambiguity.
+  const closestMeters = Math.sqrt(distance);
+  let addressAmbiguous = false, streetAmbiguous = false;
+  for (const [squared, [, , secondHouse, secondCode]] of local) {
+    if (Math.sqrt(squared) - closestMeters >= 8) break;
+    if (secondCode !== code) { addressAmbiguous = streetAmbiguous = true; break; }
+    if (secondHouse !== house) addressAmbiguous = true;
+  }
+  const approximation = 'nearest_of_ambiguous';
+  // X/Y always come from the photo's GPS, not the reference building.
+  return {
+    CaseStreetCode: code, CaseStreetName: street, CaseHouseNumber: house, CoordinateX: x, CoordinateY: y,
+    ...(addressAmbiguous && {HouseNumberSource: approximation}),
+    ...(streetAmbiguous && {StreetSource: approximation}),
+  };
 }
 
 export function lookup(data, lat, lon) {
   if (!lookupBounds(lat, lon)) return {error: 'outside_coverage'};
   const regions = data.regions.filter(([b]) => lon >= b[0] - .003 && lon <= b[2] + .003 && lat >= b[1] - .003 && lat <= b[3] + .003);
   if (!regions.some(([, polygons]) => polygons.some(poly => inPolygon(poly, lon, lat)))) return {error: 'outside_coverage'};
-  return nearest([...regions.map(([, , points]) => points), ...data.outside], ...itm(lat, lon)) ?? {error: 'address_not_clear'};
+  return nearest(regions.map(([, , points]) => points), ...itm(lat, lon), data.outside) ?? {error: 'address_not_clear'};
 }
