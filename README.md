@@ -28,7 +28,7 @@ Street code and house number are strings; a house number can have a Hebrew suffi
 
 - `400 invalid_coordinate`: supply two WGS84 decimal coordinates, exactly once each.
 - `404 outside_coverage`: GPS point is outside the published Jerusalem CBS 2022 coverage. A coverage boundary is not proof of the current municipal boundary.
-- `422 address_not_clear`: the nearest point within 35 m is from the outside-coverage shard, or no in-coverage address has a usable municipal street code and house number. Check a manual address.
+- `422 address_not_clear`: an outside-coverage point within 35 m is closer than every usable in-coverage point, or no in-coverage address has a usable municipal street code and house number. Check a manual address.
 - `404 not_found`: the path does not exist.
 - `405 method_not_allowed`: all routes accept GET only, not even HEAD. The response includes `Allow: GET`.
 - `414 invalid_request`: the full request URL exceeds 1,024 characters.
