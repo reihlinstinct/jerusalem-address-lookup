@@ -7,12 +7,12 @@ A read-only, Cloudflare Workers Free API for turning a Jerusalem photo's GPS int
 ## Apple Shortcuts
 
 1. Read latitude and longitude from the **photo's** location, not the phone's current location. If the photo has no GPS, stop or ask for the address.
-2. Add **Get Contents of URL**, method **GET**, to `https://<worker-host>/v1/lookup?lat=<Latitude>&lon=<Longitude>`. Substitute the decimal latitude and longitude variables with a period as the decimal separator. Send no headers, photos or credentials.
+2. Add **Get Contents of URL**, method **GET**, to `https://jerusalem-address-lookup.reihlinstinct.workers.dev/v1/lookup?lat=<Latitude>&lon=<Longitude>`. Substitute the decimal latitude and longitude variables with a period as the decimal separator. Send no headers, photos or credentials.
 3. On success, read the five dictionary values below. Show the street and house number to confirm before filing. On an error, stop and ask for a manual address. **Do not file a case from an error response.**
 
 ## API
 
-`GET /v1/lookup?lat=31.7683&lon=35.2137`
+[Try a live example](https://jerusalem-address-lookup.reihlinstinct.workers.dev/v1/lookup?lat=31.7683&lon=35.2137): `GET /v1/lookup?lat=31.7683&lon=35.2137`
 
 ```json
 {
@@ -29,14 +29,16 @@ Street code and house number are strings; a house number can have a Hebrew suffi
 - `400 invalid_coordinate`: supply two WGS84 decimal coordinates, exactly once each.
 - `404 outside_coverage`: GPS point is outside the published Jerusalem CBS 2022 coverage. A coverage boundary is not proof of the current municipal boundary.
 - `422 address_not_clear`: closest address is missing a unique code, is more than 35 m away, or another address is within 8 m of its distance. It also refuses a street code or house number the case form cannot accept. Check a manual address; no guess is returned.
-- `405 method_not_allowed`: the service implements GET only.
+- `404 not_found`: the path does not exist.
+- `405 method_not_allowed`: all routes accept GET only, not even HEAD. The response includes `Allow: GET`.
+- `414 invalid_request`: the full request URL exceeds 1,024 characters.
 
-Errors return `{"error":"<code>"}`. API responses are not cacheable. The service does not write app logs or store submitted coordinates. Cloudflare receives the request and client IP to serve it and may retain platform security or operational data outside this app's controls. Do not put credentials in the URL. Use the Android app's on-device lookup if you do not want to send coordinates to the hosted service.
+Errors return `{"error":"<code>"}`. API responses are not cacheable. Latitude and longitude travel in the GET URL query string. The Worker itself writes no logs and does not store submitted coordinates. Cloudflare receives the URL and client IP to serve the request. Its edge, network intermediaries or the client may retain URL or connection metadata outside the Worker's control. Workers observability, Logpush and tail consumers are off for this deployment; Cloudflare may still report aggregate usage. Do not put credentials in the URL. Use the Android app's on-device lookup if you do not want to send coordinates to the hosted service.
 
 ## Data and attribution
 
 - **Address points:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [corresponding published v1 database](https://github.com/reihlinstinct/parking-reporter-app/tree/02346098300e7148398eb36844808431cec58661/tools/address-lookup/data/v1) and builder in this repo make the derived lookup data available under ODbL 1.0. The app project records a legacy source-verification caveat for the original bytes in its [provenance and licence notes](https://github.com/reihlinstinct/parking-reporter-app/blob/02346098300e7148398eb36844808431cec58661/docs/address-lookup.md).
-- **Street names and codes:** the published v1 app registry, from the Israel Population and Immigration Authority's [national street registry](https://data.gov.il/dataset/israel-street), as documented in the linked upstream notes. [data.gov.il terms of use](https://data.gov.il/terms-of-use). The legacy street-input caveat also applies.
+- **Street names and codes:** the published v1 app registry, from the Israel Population and Immigration Authority's [national street registry](https://data.gov.il/he/datasets/population_authority/321/9ad3862c-8391-4b2f-84a4-2d4c68625f4b), as documented in the linked upstream notes. [data.gov.il terms of use](https://data.gov.il/terms-of-use). The legacy street-input caveat also applies.
 - **Coverage:** Israel Central Bureau of Statistics (CBS), Statistical Areas 2022, Jerusalem locality 3000 subset. [CBS source and licence notice](https://github.com/reihlinstinct/parking-reporter-app/blob/02346098300e7148398eb36844808431cec58661/app/src/main/assets/licenses/CBS.txt). Geography is unmodified from the published app shards; CBS does not endorse this service.
 
 Code is MIT; data retains its respective terms. The build hashes public input files against the pinned index and never reads a private repository. Lookup builds no request-dependent URL and makes no network requests at runtime.
