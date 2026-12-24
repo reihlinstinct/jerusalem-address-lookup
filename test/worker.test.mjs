@@ -19,14 +19,13 @@ test('polygon coverage excludes hole interiors but allows shared boundaries', ()
     assert.equal(inPolygon(poly, x, y), expected);
   }
 });
-test('nearest distinct address guards: 35 m maximum, unmapped winner and <8 m separation', () => {
+test('nearest address guards: 35 m maximum and unusable winner', () => {
   const point = (x, house, code='101') => [x, 0, house, code, 'דוגמה'];
   assert.equal(nearest([[point(36, '1')]], 0, 0), null);
   assert.equal(nearest([[point(1, '12345678901234567')]], 0, 0), null);
   assert.equal(nearest([[point(1, '1', 'not-numeric')]], 0, 0), null);
   assert.equal(nearest([[point(35, '1')]], 0, 0).CaseHouseNumber, '1');
   assert.equal(nearest([[point(1, '1', null), point(9, '2')]], 0, 0), null);
-  assert.equal(nearest([[point(1, '1'), point(8, '2')]], 0, 0), null);
   assert.equal(nearest([[point(1, '1'), point(2, '1'), point(9, '2')]], 0, 0).CaseHouseNumber, '1');
 });
 test('known Jerusalem fixtures return exact CreateCase street fields and input GPS ITM integers', async () => {
@@ -49,13 +48,10 @@ test('bad coordinates, duplicate fields, and additional data are rejected withou
   }
   assert.equal(request(`/v1/lookup?lat=${'3'.repeat(1024)}`).status, 414);
 });
-test('missing coverage and ambiguous addresses refuse, and there is no write route', async () => {
+test('missing coverage refuses, and there is no write route', async () => {
   const outside = request('/v1/lookup?lat=31.732972&lon=35.155405');
   assert.equal(outside.status, 404);
   assert.deepEqual(await outside.json(), {error: 'outside_coverage'});
-  const ambiguous = request('/v1/lookup?lat=31.7515&lon=35.1905');
-  assert.equal(ambiguous.status, 422);
-  assert.deepEqual(await ambiguous.json(), {error: 'address_not_clear'});
   const write = request('/v1/lookup', {method: 'POST'});
   assert.equal(write.status, 405);
   assert.equal(write.headers.get('allow'), 'GET');
@@ -78,4 +74,55 @@ test('inside coverage, a sole address 36 m away is refused as unclear', async ()
   const result = distant.fetch(new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137'));
   assert.equal(result.status, 422);
   assert.deepEqual(await result.json(), {error: 'address_not_clear'});
+});
+
+
+test('close contenders preserve the five case fields and mark only ambiguous fields', async () => {
+  const [x, y] = itm(31.7683, 35.2137);
+  const box = [35.21, 31.76, 35.22, 31.78];
+  const outer = [[35.21,31.76],[35.22,31.76],[35.22,31.78],[35.21,31.78]];
+  const point = (offset, house, code = '10') => [x + offset, y, house, code, code === '10' ? 'בדיקה' : 'חלופה'];
+  const fetch = async (points) => {
+    const testWorker = makeWorker({regions: [[box, [[outer]], points]], outside: []});
+    const res = testWorker.fetch(new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137'));
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const winner = point(9, '35');
+  const sameStreet = point(12, '37');
+  const differentStreet = point(15, '35', '11');
+  const unknownStreet = point(16, '35', null);
+  const exactThreshold = point(17, '53', '12');
+  const sameAddress = point(10, '35');
+  const baseline = {CaseStreetCode:'10', CaseStreetName:'בדיקה', CaseHouseNumber:'35', CoordinateX:x, CoordinateY:y};
+  const flaggedHouse = {...baseline, HouseNumberSource:'nearest_of_ambiguous'};
+  const flaggedBoth = {...flaggedHouse, StreetSource:'nearest_of_ambiguous'};
+  assert.deepEqual(await fetch([winner, sameAddress, exactThreshold]), baseline);
+  assert.deepEqual(await fetch([winner, sameStreet, exactThreshold]), flaggedHouse);
+  assert.deepEqual(await fetch([winner, sameStreet, differentStreet]), flaggedBoth);
+  assert.deepEqual(await fetch([winner, sameStreet, unknownStreet]), flaggedBoth);
+  assert.deepEqual(await fetch([winner, point(9, '35', '11')]), flaggedBoth);
+});
+
+
+test('outside-shard points compete near an edge but cannot be returned as the address', async () => {
+  const [x, y] = itm(31.7683, 35.2137);
+  const box = [35.21, 31.76, 35.21372, 31.78];
+  const outer = [[35.21,31.76],[35.21372,31.76],[35.21372,31.78],[35.21,31.78]];
+  const fetch = (insideDistance, outsideDistance) => {
+    const inside = [x - insideDistance, y, '20', '10', 'בדיקה'];
+    const outside = [x + outsideDistance, y, '40', '11', 'חלופה'];
+    return makeWorker({regions: [[box, [[outer]], [inside]]], outside: [[outside]]})
+      .fetch(new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137'));
+  };
+  const outsideWins = fetch(40, 5);
+  assert.equal(outsideWins.status, 422);
+  assert.deepEqual(await outsideWins.json(), {error:'address_not_clear'});
+  assert.equal(fetch(4, 3).status, 422); // No promotion to a farther inside candidate.
+  const closeCompetitor = fetch(34, 36);
+  assert.equal(closeCompetitor.status, 200);
+  assert.deepEqual(await closeCompetitor.json(), {
+    CaseStreetCode:'10', CaseStreetName:'בדיקה', CaseHouseNumber:'20', CoordinateX:x, CoordinateY:y,
+    HouseNumberSource:'nearest_of_ambiguous', StreetSource:'nearest_of_ambiguous',
+  });
 });
