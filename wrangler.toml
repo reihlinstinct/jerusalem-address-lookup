@@ -1,0 +1,15 @@
+name = "jerusalem-address-lookup"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-24"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[observability.traces]
+enabled = false
