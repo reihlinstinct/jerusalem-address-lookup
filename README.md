@@ -8,7 +8,7 @@ A read-only, Cloudflare Workers Free API for turning a Jerusalem photo's GPS int
 
 1. Read latitude and longitude from the **photo's** location, not the phone's current location. If the photo has no GPS, stop or ask for the address.
 2. Add **Get Contents of URL**, method **GET**, to `https://jerusalem-address-lookup.reihlinstinct.workers.dev/v1/lookup?lat=<Latitude>&lon=<Longitude>`. Substitute the decimal latitude and longitude variables with a period as the decimal separator. Send no headers, photos or credentials.
-3. On success, read the five case fields below. The optional source flags are informational; do not send them to the city. On an error, stop and ask for a manual address. **Do not file a case from an error response.**
+3. On success, read the five case fields below. The optional source and distance fields are informational; do not send them to the city. On an error, stop and ask for a manual address. **Do not file a case from an error response.**
 
 ## API
 
@@ -24,11 +24,11 @@ A read-only, Cloudflare Workers Free API for turning a Jerusalem photo's GPS int
 }
 ```
 
-Street code and house number are strings; a house number can have a Hebrew suffix. ITM easting/northing (EPSG:2039) are integers projected from the photo's GPS, not from the address point. Every successful lookup has those five fields. `HouseNumberSource: "nearest_of_ambiguous"` means another distinct address was less than 8 m farther away than the closest point. `StreetSource: "nearest_of_ambiguous"` also appears if a close contender has a different or unknown street code. These flags do not change the photo's coordinates or require confirmation. If your form also needs `CaseAddressText`, join `CaseStreetName` and `CaseHouseNumber` with a space.
+Street code and house number are strings; a house number can have a Hebrew suffix. ITM easting/northing (EPSG:2039) are integers projected from the photo's GPS, not from the address point. Every successful lookup has those five fields. `HouseNumberSource: "nearest_of_ambiguous"` means another distinct address was less than 8 m farther away than the selected usable point (it can also be closer if unusable). `StreetSource: "nearest_of_ambiguous"` also appears if a close contender has a different or unknown street code. If there is no usable point within 35 m, the service searches all in-coverage shards without a distance cap. It adds `AddressMatchType: "nearest_far"` and `DistanceMeters`, the distance to the reference point rounded to a whole meter. The street and number are a reference address, not a claim that the GPS is at that building. Neither the flags nor the distance change the photo's coordinates. If your form also needs `CaseAddressText`, join `CaseStreetName` and `CaseHouseNumber` with a space.
 
 - `400 invalid_coordinate`: supply two WGS84 decimal coordinates, exactly once each.
 - `404 outside_coverage`: GPS point is outside the published Jerusalem CBS 2022 coverage. A coverage boundary is not proof of the current municipal boundary.
-- `422 address_not_clear`: no address point is within 35 m, or the closest point is from the outside-coverage shard or lacks a usable municipal street code or house number. Check a manual address.
+- `422 address_not_clear`: an outside-coverage point within 35 m is closer than every usable in-coverage point, or no in-coverage address has a usable municipal street code and house number. Check a manual address.
 - `404 not_found`: the path does not exist.
 - `405 method_not_allowed`: all routes accept GET only, not even HEAD. The response includes `Allow: GET`.
 - `414 invalid_request`: the full request URL exceeds 1,024 characters.

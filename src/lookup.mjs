@@ -52,33 +52,25 @@ export function inPolygon(polygon, lon, lat) {
   return outer === 0 || holes.includes(0) || (outer === 1 && !holes.includes(1));
 }
 
-export function nearest(pointGroups, x, y, outsideGroups = []) {
-  // Stable sort mirrors Kotlin for equal distances. Dedup by street/house,
-  // retaining the nearest point for that address.
-  const local = [];
-  const collect = (groups, outside) => {
-    for (const points of groups) for (const row of points) {
-      const squared = (row[0] - x)**2 + (row[1] - y)**2;
-      if (squared <= 150**2) local.push([squared, row, outside]);
-    }
-  };
-  collect(pointGroups, false);
-  collect(outsideGroups, true);
-  local.sort(([a], [b]) => a - b);
-  if (!local.length || local[0][0] > 35**2) return null;
-  const [distance, [, , house, code, street], outside] = local[0];
-  if (outside) return null;
-  // StreetDirectory is also used for display. A winning row must meet the
-  // additional exact CreateCase format before we return it to a Shortcut.
-  if (!code || !/^[0-9]+$/.test(code) || !/^[0-9]+[\p{L}\p{N}_ /-]*$/u.test(house) || house.length > 16) return null;
-  // Only distinct addresses less than 8 m farther away affect confidence.
-  // Keep the closest valid point and mark the fields affected by ambiguity.
-  const closestMeters = Math.sqrt(distance);
+// StreetDirectory is also used for display. A selected row must satisfy the
+// additional CreateCase field validation before it is returned to a Shortcut.
+const usable = ([, , house, code]) => !!code && /^[0-9]+$/.test(code) &&
+  /^[0-9]+[\p{L}\p{N}_ /-]*$/u.test(house) && house.length <= 16;
+const squaredDistance = ([e, n], x, y) => (e - x)**2 + (n - y)**2;
+const nearbyLimit = 35;
+
+function result(groups, winner, x, y) {
+  const [squared, [, , house, code, street]] = winner;
+  const meters = Math.sqrt(squared);
+  const cutoff = (meters + 8)**2;
   let addressAmbiguous = false, streetAmbiguous = false;
-  for (const [squared, [, , secondHouse, secondCode]] of local) {
-    if (Math.sqrt(squared) - closestMeters >= 8) break;
-    if (secondCode !== code) { addressAmbiguous = streetAmbiguous = true; break; }
-    if (secondHouse !== house) addressAmbiguous = true;
+  contenders: for (const points of groups) for (const row of points) {
+    const [, , secondHouse, secondCode] = row;
+    if (secondCode === code && secondHouse === house) continue;
+    const distance = squaredDistance(row, x, y);
+    if (distance > cutoff || Math.sqrt(distance) - meters >= 8) continue;
+    addressAmbiguous = true;
+    if (secondCode !== code) { streetAmbiguous = true; break contenders; }
   }
   const approximation = 'nearest_of_ambiguous';
   // X/Y always come from the photo's GPS, not the reference building.
@@ -86,12 +78,38 @@ export function nearest(pointGroups, x, y, outsideGroups = []) {
     CaseStreetCode: code, CaseStreetName: street, CaseHouseNumber: house, CoordinateX: x, CoordinateY: y,
     ...(addressAmbiguous && {HouseNumberSource: approximation}),
     ...(streetAmbiguous && {StreetSource: approximation}),
+    ...(meters > nearbyLimit && {AddressMatchType: 'nearest_far', DistanceMeters: Math.round(meters)}),
   };
+}
+
+export function nearest(pointGroups, x, y, outsideGroups = [], fallbackGroups = pointGroups) {
+  let near, far;
+  const limit = nearbyLimit**2;
+  // One pass over local regions. Strict comparison preserves input order on ties.
+  for (const points of pointGroups) for (const row of points) {
+    const distance = squaredDistance(row, x, y);
+    if (distance <= limit && (!near || distance < near[0]) && usable(row)) near = [distance, row];
+  }
+  // A close outside point can beat a usable in-coverage candidate. An
+  // unusable in-coverage row must not hide it. Ties favor the usable row.
+  for (const points of outsideGroups) for (const row of points) {
+    const distance = squaredDistance(row, x, y);
+    if (distance <= limit && (!near || distance < near[0])) return null;
+  }
+  if (near) return result([...pointGroups, ...outsideGroups], near, x, y);
+
+  // Outside shards can affect confidence but are never eligible for the fallback.
+  // Scan every in-coverage shard, not just the local routing halo.
+  for (const points of fallbackGroups) for (const row of points) {
+    const distance = squaredDistance(row, x, y);
+    if ((!far || distance < far[0]) && usable(row)) far = [distance, row];
+  }
+  return far ? result([...fallbackGroups, ...outsideGroups], far, x, y) : null;
 }
 
 export function lookup(data, lat, lon) {
   if (!lookupBounds(lat, lon)) return {error: 'outside_coverage'};
   const regions = data.regions.filter(([b]) => lon >= b[0] - .003 && lon <= b[2] + .003 && lat >= b[1] - .003 && lat <= b[3] + .003);
   if (!regions.some(([, polygons]) => polygons.some(poly => inPolygon(poly, lon, lat)))) return {error: 'outside_coverage'};
-  return nearest(regions.map(([, , points]) => points), ...itm(lat, lon), data.outside) ?? {error: 'address_not_clear'};
+  return nearest(regions.map(([, , points]) => points), ...itm(lat, lon), data.outside, data.regions.map(([, , points]) => points)) ?? {error: 'address_not_clear'};
 }
