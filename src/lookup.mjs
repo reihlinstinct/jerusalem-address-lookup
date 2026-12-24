@@ -83,18 +83,18 @@ function result(groups, winner, x, y) {
 }
 
 export function nearest(pointGroups, x, y, outsideGroups = [], fallbackGroups = pointGroups) {
-  let closestInside = Infinity, near, far;
+  let near, far;
   const limit = nearbyLimit**2;
   // One pass over local regions. Strict comparison preserves input order on ties.
   for (const points of pointGroups) for (const row of points) {
     const distance = squaredDistance(row, x, y);
-    if (distance < closestInside) closestInside = distance;
     if (distance <= limit && (!near || distance < near[0]) && usable(row)) near = [distance, row];
   }
-  // Keep the close outside-shard winner refusal. Ties favor in-coverage rows.
+  // A close outside point can beat a usable in-coverage candidate. An
+  // unusable in-coverage row must not hide it. Ties favor the usable row.
   for (const points of outsideGroups) for (const row of points) {
     const distance = squaredDistance(row, x, y);
-    if (distance <= limit && distance < closestInside) return null;
+    if (distance <= limit && (!near || distance < near[0])) return null;
   }
   if (near) return result([...pointGroups, ...outsideGroups], near, x, y);
 
