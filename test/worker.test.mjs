@@ -19,13 +19,16 @@ test('polygon coverage excludes hole interiors but allows shared boundaries', ()
     assert.equal(inPolygon(poly, x, y), expected);
   }
 });
-test('nearest address guards: 35 m maximum and unusable winner', () => {
+test('nearest address skips unusable points and keeps the 35 m flag boundary', () => {
   const point = (x, house, code='101') => [x, 0, house, code, 'דוגמה'];
-  assert.equal(nearest([[point(36, '1')]], 0, 0), null);
+  assert.equal(nearest([[point(36, '1')]], 0, 0).AddressMatchType, 'nearest_far');
   assert.equal(nearest([[point(1, '12345678901234567')]], 0, 0), null);
   assert.equal(nearest([[point(1, '1', 'not-numeric')]], 0, 0), null);
-  assert.equal(nearest([[point(35, '1')]], 0, 0).CaseHouseNumber, '1');
-  assert.equal(nearest([[point(1, '1', null), point(9, '2')]], 0, 0), null);
+  assert.deepEqual(nearest([[point(35, '1')]], 0, 0), {CaseStreetCode:'101', CaseStreetName:'דוגמה', CaseHouseNumber:'1', CoordinateX:0, CoordinateY:0});
+  const skipped = nearest([[point(1, '1', null), point(9, '2')]], 0, 0);
+  assert.equal(skipped.CaseHouseNumber, '2');
+  assert.equal(skipped.StreetSource, 'nearest_of_ambiguous');
+  assert.equal(skipped.AddressMatchType, undefined);
   assert.equal(nearest([[point(1, '1'), point(2, '1'), point(9, '2')]], 0, 0).CaseHouseNumber, '1');
 });
 test('known Jerusalem fixtures return exact CreateCase street fields and input GPS ITM integers', async () => {
@@ -66,14 +69,27 @@ test('attribution and RFC 9116 security policy are discoverable', async () => {
 });
 
 
-test('inside coverage, a sole address 36 m away is refused as unclear', async () => {
+test('covered GPS uses all geographic shards for a rounded far fallback without a radius cap', async () => {
   const [x, y] = itm(31.7683, 35.2137);
-  const box = [35.21, 31.76, 35.22, 31.78];
-  const outer = [[35.21,31.76],[35.22,31.76],[35.22,31.78],[35.21,31.78]];
-  const distant = makeWorker({regions: [[box, [[outer]], [[x + 36, y, '1', '10', 'בדיקה']]]], outside: []});
-  const result = distant.fetch(new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137'));
-  assert.equal(result.status, 422);
-  assert.deepEqual(await result.json(), {error: 'address_not_clear'});
+  const localBox = [35.21, 31.76, 35.22, 31.78];
+  const localPolygon = [[35.21,31.76],[35.22,31.76],[35.22,31.78],[35.21,31.78]];
+  const farBox = [35.23, 31.76, 35.24, 31.78];
+  const farPolygon = [[35.23,31.76],[35.24,31.76],[35.24,31.78],[35.23,31.78]];
+  const address = [x + 1600, y + 50, '40', '10', 'בדיקה'];
+  const contender = [x + 1604, y + 50, '42', '11', 'חלופה'];
+  const unusable = [x + 15, y, '12345678901234567', '10', 'בדיקה'];
+  const query = new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137');
+  const dataset = {regions: [[localBox, [[localPolygon]], [unusable]], [farBox, [[farPolygon]], [address, contender]]], outside: []};
+  const response = makeWorker(dataset).fetch(query);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    CaseStreetCode:'10', CaseStreetName:'בדיקה', CaseHouseNumber:'40', CoordinateX:x, CoordinateY:y,
+    HouseNumberSource:'nearest_of_ambiguous', StreetSource:'nearest_of_ambiguous',
+    AddressMatchType:'nearest_far', DistanceMeters:1601,
+  });
+  const none = makeWorker({regions: [dataset.regions[0]], outside: [[[x+36,y,'55','11','חלופה']]]}).fetch(query);
+  assert.equal(none.status, 422);
+  assert.deepEqual(await none.json(), {error:'address_not_clear'});
 });
 
 
