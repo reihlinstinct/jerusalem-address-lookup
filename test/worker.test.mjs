@@ -125,16 +125,23 @@ test('outside-shard points compete near an edge but cannot be returned as the ad
   const [x, y] = itm(31.7683, 35.2137);
   const box = [35.21, 31.76, 35.21372, 31.78];
   const outer = [[35.21,31.76],[35.21372,31.76],[35.21372,31.78],[35.21,31.78]];
-  const fetch = (insideDistance, outsideDistance) => {
+  const fetch = (insideDistance, outsideDistance, unusableDistance) => {
     const inside = [x - insideDistance, y, '20', '10', 'בדיקה'];
     const outside = [x + outsideDistance, y, '40', '11', 'חלופה'];
-    return makeWorker({regions: [[box, [[outer]], [inside]]], outside: [[outside]]})
+    const points = unusableDistance === undefined ? [inside] : [[x - unusableDistance, y, '19', null, 'לא ממופה'], inside];
+    return makeWorker({regions: [[box, [[outer]], points]], outside: [[outside]]})
       .fetch(new Request('https://lookup.test/v1/lookup?lat=31.7683&lon=35.2137'));
   };
   const outsideWins = fetch(40, 5);
   assert.equal(outsideWins.status, 422);
   assert.deepEqual(await outsideWins.json(), {error:'address_not_clear'});
   assert.equal(fetch(4, 3).status, 422); // No promotion to a farther inside candidate.
+  for (const usableDistance of [4, 1000]) {
+    const maskedOutsideWinner = fetch(usableDistance, 3, 2);
+    assert.equal(maskedOutsideWinner.status, 422);
+    assert.deepEqual(await maskedOutsideWinner.json(), {error:'address_not_clear'});
+  }
+  assert.equal(fetch(3, 3, 2).status, 200); // A usable inside point wins the tie.
   const closeCompetitor = fetch(34, 36);
   assert.equal(closeCompetitor.status, 200);
   assert.deepEqual(await closeCompetitor.json(), {
