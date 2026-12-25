@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { compilePoints, streetIndex } from '../src/lookup.mjs';
+import { compileExactIndex, compileExactPoints } from '../src/exact-address.mjs';
 
 const revision = '02346098300e7148398eb36844808431cec58661';
 const indexPin = '3d56c9386db6d48d655ce72141bc224da1233f6ba90374ba7f2471f084ef5dd8';
@@ -24,7 +25,7 @@ async function load(path, pin) {
 const index = await load('app/src/main/assets/address-index.json', indexPin);
 const aliases = await load('app/src/main/resources/municipal/verified-street-aliases.json', aliasPin);
 const streets = streetIndex(index.streets, aliases);
-const regions = [], outside = [];
+const regions = [], outside = [], typedRegions = [], typedOutside = [];
 // Preserve index order. A bounded fan-out avoids a burst against the public host.
 for (let i = 0; i < index.regions.length; i += 8) {
   const docs = await Promise.all(index.regions.slice(i, i + 8).map(async region => [region, await load(
@@ -32,12 +33,19 @@ for (let i = 0; i < index.regions.length; i += 8) {
   )]));
   for (const [{bbox}, doc] of docs) {
     const points = compilePoints(doc.addresses, streets);
-    if (bbox) regions.push([bbox, doc.polygons, points]);
-    else outside.push(points);
+    const typedPoints = compileExactPoints(doc.addresses, streets);
+    if (bbox) {
+      regions.push([bbox, doc.polygons, points]);
+      typedRegions.push([bbox, doc.polygons, typedPoints]);
+    } else {
+      outside.push(points);
+      typedOutside.push(typedPoints);
+    }
   }
 }
 if (regions.length !== 243 || outside.length !== 1) throw Error('Incomplete address coverage bundle.');
 const output = new URL('../generated/', import.meta.url);
 await mkdir(output, {recursive: true});
-await writeFile(new URL('data.json', output), JSON.stringify({regions, outside}));
+await writeFile(new URL('data.json', output), JSON.stringify({regions, outside,
+  exact: compileExactIndex(streets, typedRegions, typedOutside)}));
 console.log(`Verified and built ${regions.length} geographic shards plus the outside-coverage ambiguity shard.`);

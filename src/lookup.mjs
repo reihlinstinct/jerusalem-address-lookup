@@ -1,7 +1,8 @@
 import { itm } from './itm.mjs';
 
 const finals = {'ך':'כ','ם':'מ','ן':'נ','ף':'פ','ץ':'צ'};
-const normalize = text => text.normalize('NFKC').replace(/[ךםןףץ]/g, char => finals[char]).replace(/[^\p{L}\p{Nd}]/gu, '');
+export const normalizeStreet = text => text.normalize('NFKC').replace(/[ךםןףץ]/g, char => finals[char]).replace(/[^\p{L}\p{Nd}]/gu, '');
+const normalize = normalizeStreet;
 const lookupBounds = (lat, lon) => lat >= 31.65 && lat <= 31.95 && lon >= 35.05 && lon <= 35.35;
 
 export function streetIndex(streetRows, verifiedAliases) {
@@ -16,22 +17,33 @@ export function streetIndex(streetRows, verifiedAliases) {
       aliases.get(key).add(code);
     }
   }
+  // Typed addresses must see conflicts that the existing GPS lookup ignores.
+  const exactAliases = new Map([...aliases].map(([key, codes]) => [key, new Set(codes)]));
   for (const [alias, full] of Object.entries(verifiedAliases)) {
     const codes = [...streets].filter(([, name]) => normalize(name) === normalize(full)).map(([code]) => code);
     const key = normalize(alias), existing = aliases.get(key);
+    if (key && codes.length) {
+      if (!exactAliases.has(key)) exactAliases.set(key, new Set());
+      for (const code of codes) exactAliases.get(key).add(code);
+    }
     if (codes.length === 1 && (!existing || (existing.size === 1 && existing.has(codes[0])))) aliases.set(key, new Set(codes));
   }
-  return {streets, aliases};
+  return {streets, aliases, exactAliases};
 }
 
 // Compile before deployment, so coordinate projection and normalization of all
 // source points never run on the Worker. Keep unmapped points for ambiguity.
-export function compilePoints(rows, {aliases, streets}) {
+export function compilePoints(rows, streetLookup) {
+  return projectReferencePoints(rows, streetLookup, house => /^\p{Nd}+[\p{L}\p{N} /-]*$/u.test(house));
+}
+
+export function projectReferencePoints(rows, {aliases, streets}, acceptsHouse) {
   return rows.flatMap(([lat, lon, house, street]) => {
-    if (!lookupBounds(lat, lon) || !/^\p{Nd}+[\p{L}\p{N} /-]*$/u.test(String(house))) return [];
+    const text = String(house);
+    if (!lookupBounds(lat, lon) || !acceptsHouse(text)) return [];
     const identity = normalize(street), codes = aliases.get(identity);
     const code = codes?.size === 1 ? codes.values().next().value : null;
-    return [[...itm(lat, lon), String(house), code, code ? streets.get(code) : identity]];
+    return [[...itm(lat, lon), text, code, code ? streets.get(code) : identity]];
   });
 }
 

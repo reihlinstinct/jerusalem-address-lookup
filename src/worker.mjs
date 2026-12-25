@@ -1,5 +1,6 @@
 import dataset from '../generated/data.json' with {type: 'json'};
 import { lookup } from './lookup.mjs';
+import { exactAddress } from './exact-address.mjs';
 
 const repo = 'https://github.com/reihlinstinct/jerusalem-address-lookup';
 const attribution = '© OpenStreetMap contributors (ODbL 1.0), Israel Population and Immigration Authority (street registry), and Israel Central Bureau of Statistics (2022 statistical area boundaries).';
@@ -13,12 +14,48 @@ const headers = {
 };
 const json = (data, status = 200, extra = {}) => Response.json(data, {status, headers: {...headers, ...extra}});
 const numberPattern = /^-?\d{1,3}(?:\.\d{1,16})?$/;
+const maxBody = 1024;
+
+async function resolveText(request, url, index) {
+  if (request.method !== 'POST') return json({error: 'method_not_allowed'}, 405, {Allow: 'POST'});
+  if (url.search) return json({error: 'invalid_request'}, 400);
+  if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('content-type') ?? ''))
+    return json({error: 'unsupported_media_type'}, 415);
+  if (!request.body) return json({error: 'invalid_request'}, 400);
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(maxBody);
+  let count = 0, value;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      if (count + part.value.length > maxBody) {
+        try { await reader.cancel(); } catch { /* refuse even when cancellation fails */ }
+        return json({error: 'request_too_large'}, 413);
+      }
+      bytes.set(part.value, count);
+      count += part.value.length;
+    }
+    value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(0, count)));
+  } catch {
+    return json({error: 'invalid_request'}, 400);
+  } finally {
+    reader.releaseLock();
+  }
+  if (!value || Array.isArray(value) || typeof value !== 'object' || Object.keys(value).length !== 1 ||
+      !Object.hasOwn(value, 'address')) return json({error: 'invalid_request'}, 400);
+  if (!index) return json({error: 'address_data_unavailable'}, 503);
+  const result = exactAddress(index, value.address);
+  const status = {invalid_address: 400, address_not_found: 404, address_ambiguous: 422}[result.error] ?? 200;
+  return json(result, status);
+}
 
 export function makeWorker(data) {
   return {
     fetch(request) {
       if (request.url.length > 1024) return json({error: 'invalid_request'}, 414);
       const url = new URL(request.url);
+      if (url.pathname === '/v1/resolve-address') return resolveText(request, url, data.exact);
       if (request.method !== 'GET') return json({error: 'method_not_allowed'}, 405, {Allow: 'GET'});
       if (url.pathname === '/.well-known/security.txt') {
         return new Response(security, {headers: {...headers, 'Content-Type': 'text/plain; charset=utf-8'}});
