@@ -1,7 +1,8 @@
 import { itm } from './itm.mjs';
 
 const finals = {'ך':'כ','ם':'מ','ן':'נ','ף':'פ','ץ':'צ'};
-const normalize = text => text.normalize('NFKC').replace(/[ךםןףץ]/g, char => finals[char]).replace(/[^\p{L}\p{Nd}]/gu, '');
+export const normalizeStreet = text => text.normalize('NFKC').replace(/[ךםןףץ]/g, char => finals[char]).replace(/[^\p{L}\p{Nd}]/gu, '');
+const normalize = normalizeStreet;
 const lookupBounds = (lat, lon) => lat >= 31.65 && lat <= 31.95 && lon >= 35.05 && lon <= 35.35;
 
 export function streetIndex(streetRows, verifiedAliases) {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { compilePoints, streetIndex } from '../src/lookup.mjs';
+import { compileExactIndex } from '../src/exact-address.mjs';
 
 const revision = '02346098300e7148398eb36844808431cec58661';
 const indexPin = '3d56c9386db6d48d655ce72141bc224da1233f6ba90374ba7f2471f084ef5dd8';
@@ -39,5 +40,6 @@ for (let i = 0; i < index.regions.length; i += 8) {
 if (regions.length !== 243 || outside.length !== 1) throw Error('Incomplete address coverage bundle.');
 const output = new URL('../generated/', import.meta.url);
 await mkdir(output, {recursive: true});
-await writeFile(new URL('data.json', output), JSON.stringify({regions, outside}));
+await writeFile(new URL('data.json', output), JSON.stringify({regions, outside,
+  exact: compileExactIndex(streets, regions, outside)}));
 console.log(`Verified and built ${regions.length} geographic shards plus the outside-coverage ambiguity shard.`);
