@@ -1,4 +1,4 @@
-import { normalizeStreet } from './lookup.mjs';
+import { compilePoints, normalizeStreet } from './lookup.mjs';
 
 // Validate before cleanup so spaces can separate a suffix, never two digits.
 function houseKey(value) {
@@ -7,25 +7,41 @@ function houseKey(value) {
 }
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
+// Keep GPS point attribution untouched. For an ambiguous typed attribution,
+// compilePoints preserves the normalized source identity instead of a code.
+export function compileExactPoints(rows, streetLookup) {
+  return compilePoints(rows, {aliases: streetLookup.exactAliases, streets: streetLookup.streets});
+}
+
 // Compile once using the existing public, pinned registry and reference points.
 // A conflicting point or outside shard prevents picking an exact address.
 export function compileExactIndex(streetLookup, regions, outside) {
   const names = Object.create(null), aliases = Object.create(null), addresses = Object.create(null);
   for (const [code, name] of streetLookup.streets) names[code] = name;
   for (const [alias, codes] of streetLookup.exactAliases) aliases[alias] = codes.size === 1 ? [...codes][0] : null;
-  for (const [, , points] of regions) for (const [x, y, house, code] of points) {
+  const candidates = (code, identity) => code ? [code] : streetLookup.exactAliases.get(identity) ?? [];
+  for (const [, , points] of regions) for (const [x, y, house, code, identity] of points) {
     const number = houseKey(house);
-    if (!code || !Object.hasOwn(names, code) || number === null || !Number.isInteger(x) || !Number.isInteger(y)) continue;
-    const key = `${code}/${number}`;
-    const row = [x, y, number];
-    if (!Object.hasOwn(addresses, key)) addresses[key] = row;
-    else if (addresses[key] && !samePoint(addresses[key], row)) addresses[key] = null;
+    if (number === null || !Number.isInteger(x) || !Number.isInteger(y)) continue;
+    for (const candidate of candidates(code, identity)) {
+      if (!Object.hasOwn(names, candidate)) continue;
+      const key = `${candidate}/${number}`;
+      // Do not let another point or spelling conceal ambiguous attribution.
+      if (!code) addresses[key] = null;
+      else {
+        const row = [x, y, number];
+        if (!Object.hasOwn(addresses, key)) addresses[key] = row;
+        else if (addresses[key] && !samePoint(addresses[key], row)) addresses[key] = null;
+      }
+    }
   }
-  for (const points of outside) for (const [, , house, code] of points) {
+  for (const points of outside) for (const [, , house, code, identity] of points) {
     const number = houseKey(house);
     if (number === null) continue;
-    const key = `${code}/${number}`;
-    if (Object.hasOwn(addresses, key)) addresses[key] = null;
+    for (const candidate of candidates(code, identity)) {
+      const key = `${candidate}/${number}`;
+      if (Object.hasOwn(addresses, key)) addresses[key] = null;
+    }
   }
   return {names, aliases, addresses};
 }

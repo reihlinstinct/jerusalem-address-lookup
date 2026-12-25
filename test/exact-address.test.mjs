@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileExactIndex, exactAddress } from '../src/exact-address.mjs';
-import { streetIndex } from '../src/lookup.mjs';
+import { compileExactIndex, compileExactPoints, exactAddress } from '../src/exact-address.mjs';
+import { compilePoints, streetIndex } from '../src/lookup.mjs';
 import worker from '../src/worker.mjs';
 
 const post = (address, suffix = '') => new Request('https://lookup.test/v1/resolve-address' + suffix, {
@@ -81,4 +81,20 @@ test('typed house keys never join separated digits, but accept a spaced letter s
   assert.equal(exactAddress(index, 'Field 34').CaseHouseNumber, '34');
   assert.equal(exactAddress(index, 'Field 5b').CaseHouseNumber, '5b');
   assert.equal(exactAddress(index, 'Field 6 ב').CaseHouseNumber, '6ב');
+});
+
+test('a source point with competing street identities cannot yield a canonical exact result', () => {
+  const streets = streetIndex([
+    {StreetCode: '1', StreetName: 'Field', aliases: ['Cross Road']},
+    {StreetCode: '2', StreetName: 'Garden'},
+  ], {'Cross Road': 'Garden'});
+  const source = [[31.77,35.21,'7','Cross Road'], [31.77,35.22,'7','Field'],
+    [31.78,35.21,'8','Field'], [31.78,35.22,'9','Field']];
+  const outside = [[31.79,35.21,'8','Cross Road']];
+  assert.deepEqual(compilePoints(source, streets).map(row => row[3]), ['1','1','1','1']);
+  const typed = compileExactIndex(streets, [[null,null,compileExactPoints(source, streets)]], [compileExactPoints(outside, streets)]);
+  assert.deepEqual(exactAddress(typed, 'Field 7'), {error:'address_ambiguous'});
+  assert.deepEqual(exactAddress(typed, 'Garden 7'), {error:'address_ambiguous'});
+  assert.deepEqual(exactAddress(typed, 'Field 8'), {error:'address_ambiguous'});
+  assert.equal(exactAddress(typed, 'Field 9').CaseStreetCode, '1');
 });
