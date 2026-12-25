@@ -98,3 +98,16 @@ test('a source point with competing street identities cannot yield a canonical e
   assert.deepEqual(exactAddress(typed, 'Field 8'), {error:'address_ambiguous'});
   assert.equal(exactAddress(typed, 'Field 9').CaseStreetCode, '1');
 });
+
+test('typed source grammar keeps conflict rows that the GPS house filter rejects', () => {
+  const streets = streetIndex([{StreetCode: '1', StreetName: 'Field'}], {});
+  const source = [[31.77,35.21,'7B','Field'], [31.77,35.22,'7\tB','Field'],
+    [31.78,35.21,'8','Field'], [31.78,35.22,'9','Field']];
+  const outside = [[31.79,35.21,'\t8 ','Field']];
+  assert.deepEqual(compilePoints(source, streets).map(row => row[2]), ['7B','8','9']);
+  assert.deepEqual(compilePoints(outside, streets), []);
+  const index = compileExactIndex(streets, [[null,null,compileExactPoints(source, streets)]], [compileExactPoints(outside, streets)]);
+  assert.deepEqual(exactAddress(index, 'Field 7B'), {error:'address_ambiguous'});
+  assert.deepEqual(exactAddress(index, 'Field 8'), {error:'address_ambiguous'});
+  assert.equal(exactAddress(index, 'Field 9').CaseStreetCode, '1');
+});

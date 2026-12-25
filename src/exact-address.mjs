@@ -1,4 +1,4 @@
-import { compilePoints, normalizeStreet } from './lookup.mjs';
+import { normalizeStreet, projectReferencePoints } from './lookup.mjs';
 
 // Validate before cleanup so spaces can separate a suffix, never two digits.
 function houseKey(value) {
@@ -8,9 +8,10 @@ function houseKey(value) {
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 // Keep GPS point attribution untouched. For an ambiguous typed attribution,
-// compilePoints preserves the normalized source identity instead of a code.
+// the projector preserves the normalized source identity instead of a code.
 export function compileExactPoints(rows, streetLookup) {
-  return compilePoints(rows, {aliases: streetLookup.exactAliases, streets: streetLookup.streets});
+  return projectReferencePoints(rows, {aliases: streetLookup.exactAliases, streets: streetLookup.streets},
+    house => houseKey(house) !== null);
 }
 
 // Compile once using the existing public, pinned registry and reference points.

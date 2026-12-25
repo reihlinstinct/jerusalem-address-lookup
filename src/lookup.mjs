@@ -33,12 +33,17 @@ export function streetIndex(streetRows, verifiedAliases) {
 
 // Compile before deployment, so coordinate projection and normalization of all
 // source points never run on the Worker. Keep unmapped points for ambiguity.
-export function compilePoints(rows, {aliases, streets}) {
+export function compilePoints(rows, streetLookup) {
+  return projectReferencePoints(rows, streetLookup, house => /^\p{Nd}+[\p{L}\p{N} /-]*$/u.test(house));
+}
+
+export function projectReferencePoints(rows, {aliases, streets}, acceptsHouse) {
   return rows.flatMap(([lat, lon, house, street]) => {
-    if (!lookupBounds(lat, lon) || !/^\p{Nd}+[\p{L}\p{N} /-]*$/u.test(String(house))) return [];
+    const text = String(house);
+    if (!lookupBounds(lat, lon) || !acceptsHouse(text)) return [];
     const identity = normalize(street), codes = aliases.get(identity);
     const code = codes?.size === 1 ? codes.values().next().value : null;
-    return [[...itm(lat, lon), String(house), code, code ? streets.get(code) : identity]];
+    return [[...itm(lat, lon), text, code, code ? streets.get(code) : identity]];
   });
 }
 
