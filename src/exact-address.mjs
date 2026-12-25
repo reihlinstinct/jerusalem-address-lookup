@@ -1,7 +1,10 @@
 import { normalizeStreet } from './lookup.mjs';
 
-const housePattern = /^[0-9]{1,4}(?:[A-Za-zא-ת])?$/u;
-const houseKey = value => value.normalize('NFKC').trim().replace(/\s+/gu, '').toLowerCase();
+// Validate before cleanup so spaces can separate a suffix, never two digits.
+function houseKey(value) {
+  const match = /^([0-9]{1,4})(?:[ \t]*([A-Za-zא-ת]))?$/u.exec(value.trim());
+  return match ? match[1] + (match[2] ?? '').toLowerCase() : null;
+}
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 // Compile once using the existing public, pinned registry and reference points.
@@ -9,17 +12,19 @@ const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 export function compileExactIndex(streetLookup, regions, outside) {
   const names = Object.create(null), aliases = Object.create(null), addresses = Object.create(null);
   for (const [code, name] of streetLookup.streets) names[code] = name;
-  for (const [alias, codes] of streetLookup.aliases) aliases[alias] = codes.size === 1 ? [...codes][0] : null;
+  for (const [alias, codes] of streetLookup.exactAliases) aliases[alias] = codes.size === 1 ? [...codes][0] : null;
   for (const [, , points] of regions) for (const [x, y, house, code] of points) {
     const number = houseKey(house);
-    if (!code || !Object.hasOwn(names, code) || !housePattern.test(number) || !Number.isInteger(x) || !Number.isInteger(y)) continue;
+    if (!code || !Object.hasOwn(names, code) || number === null || !Number.isInteger(x) || !Number.isInteger(y)) continue;
     const key = `${code}/${number}`;
     const row = [x, y, number];
     if (!Object.hasOwn(addresses, key)) addresses[key] = row;
     else if (addresses[key] && !samePoint(addresses[key], row)) addresses[key] = null;
   }
   for (const points of outside) for (const [, , house, code] of points) {
-    const key = `${code}/${houseKey(house)}`;
+    const number = houseKey(house);
+    if (number === null) continue;
+    const key = `${code}/${number}`;
     if (Object.hasOwn(addresses, key)) addresses[key] = null;
   }
   return {names, aliases, addresses};

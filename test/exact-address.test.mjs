@@ -55,3 +55,30 @@ test('manual address only accepts bounded POST JSON with one field and no URL qu
     assert.equal(response.status, status);
   }
 });
+
+test('a conflict with a verified alias is ambiguous for typed lookup but leaves GPS linking alone', () => {
+  const rows = [
+    {StreetCode: '1', StreetName: 'Field', aliases: ['Cross Road']},
+    {StreetCode: '2', StreetName: 'Garden'},
+  ];
+  const streets = streetIndex(rows, {'Cross Road': 'Garden', 'Garden Lane': 'Garden'});
+  assert.deepEqual([...streets.aliases.get('CrossRoad')], ['1']);
+  assert.deepEqual([...streets.aliases.get('GardenLane')], ['2']);
+  const points = [[100,200,'1','1','Field'], [101,201,'1','2','Garden']];
+  const index = compileExactIndex(streets, [[null,null,points]], []);
+  assert.deepEqual(exactAddress(index, 'Cross Road 1'), {error:'address_ambiguous'});
+  assert.equal(exactAddress(index, 'Field 1').CaseStreetCode, '1');
+  assert.equal(exactAddress(index, 'Garden Lane 1').CaseStreetCode, '2');
+});
+
+test('typed house keys never join separated digits, but accept a spaced letter suffix', () => {
+  const streets = streetIndex([{StreetCode: '1', StreetName: 'Field'}], {});
+  const points = [[100,200,'1 2','1','Field'], [101,201,'34','1','Field'],
+    [102,202,'5 B','1','Field'], [103,203,'6 ב','1','Field']];
+  const outside = [[[104,204,'3 4','1','Field']]];
+  const index = compileExactIndex(streets, [[null,null,points]], outside);
+  assert.deepEqual(exactAddress(index, 'Field 12'), {error:'address_not_found'});
+  assert.equal(exactAddress(index, 'Field 34').CaseHouseNumber, '34');
+  assert.equal(exactAddress(index, 'Field 5b').CaseHouseNumber, '5b');
+  assert.equal(exactAddress(index, 'Field 6 ב').CaseHouseNumber, '6ב');
+});

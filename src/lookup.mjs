@@ -17,12 +17,18 @@ export function streetIndex(streetRows, verifiedAliases) {
       aliases.get(key).add(code);
     }
   }
+  // Typed addresses must see conflicts that the existing GPS lookup ignores.
+  const exactAliases = new Map([...aliases].map(([key, codes]) => [key, new Set(codes)]));
   for (const [alias, full] of Object.entries(verifiedAliases)) {
     const codes = [...streets].filter(([, name]) => normalize(name) === normalize(full)).map(([code]) => code);
     const key = normalize(alias), existing = aliases.get(key);
+    if (key && codes.length) {
+      if (!exactAliases.has(key)) exactAliases.set(key, new Set());
+      for (const code of codes) exactAliases.get(key).add(code);
+    }
     if (codes.length === 1 && (!existing || (existing.size === 1 && existing.has(codes[0])))) aliases.set(key, new Set(codes));
   }
-  return {streets, aliases};
+  return {streets, aliases, exactAliases};
 }
 
 // Compile before deployment, so coordinate projection and normalization of all
